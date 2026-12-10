@@ -12,7 +12,7 @@
 │       └─ 4 números (0-255) = 32 bits                       │
 │       └─ ~4.3 mil millones de direcciones                  │
 │                                                             │
-│ IPv6: 2800:484:8f7e:3200::1                                │
+│ IPv6: 2001:db8:1234:3200::1                                │
 │       └─ 8 grupos hexadecimales = 128 bits                 │
 │       └─ 340 undecillones de direcciones                   │
 │       └─ Suficiente para 5×10²⁸ IPs por persona           │
@@ -28,34 +28,34 @@ Hex:     0  1  2  3  4  5  6  7  8  9   a   b   c   d   e   f
 ```
 
 **Ejemplos:**
-- `8f7e` en hex = `36734` en decimal
+- `1234` en hex = `4660` en decimal
 - `ff` en hex = `255` en decimal
-- `2800` en hex = `10240` en decimal
+- `2001` en hex = `8193` en decimal
 
 ### 3. Reglas de Abreviación
 
 **Dirección completa:**
 ```
-2800:0484:8f7e:3200:0000:0000:0000:0371
+2001:0db8:1234:3200:0000:0000:0000:0371
 ```
 
 **Regla 1: Omitir ceros a la izquierda**
 ```
-2800:484:8f7e:3200:0000:0000:0000:0371
+2001:db8:1234:3200:0000:0000:0000:0371
      ↑ Se elimina el 0 inicial
 ```
 
 **Regla 2: Reemplazar grupos de ceros con `::`**
 ```
-2800:484:8f7e:3200:0000:0000:0000:0371
+2001:db8:1234:3200:0000:0000:0000:0371
                     └─────┬──────┘
-2800:484:8f7e:3200::0371
+2001:db8:1234:3200::0371
                     ↑ Solo se puede usar :: UNA vez
 ```
 
 **Versión final:**
 ```
-2800:484:8f7e:3200::371
+2001:db8:1234:3200::371
 ```
 
 ---
@@ -64,14 +64,14 @@ Hex:     0  1  2  3  4  5  6  7  8  9   a   b   c   d   e   f
 
 ### Anatomía Detallada
 
-Tu dirección WAN: `2800:484:8f7e:3200:6038:e0ff:fe12:9d41/64`
+Tu dirección WAN: `2001:db8:1234:3200:0011:22ff:fe33:4455/64`
 
 ```
 ┌────────────────┬──────┬──────────────────────────┬────┐
 │    Prefijo     │Subnet│  Interface ID (Host)     │Mask│
 │    Global      │  ID  │                          │    │
 ├────────────────┼──────┼──────────────────────────┼────┤
-│ 2800:484:8f7e  │ 3200 │ 6038:e0ff:fe12:9d41     │ /64│
+│ 2001:db8:1234  │ 3200 │ 0011:22ff:fe33:4455     │ /64│
 ├────────────────┼──────┼──────────────────────────┼────┤
 │   48 bits      │16 bit│        64 bits           │    │
 │  (Tu ISP)      │(Tú)  │    (Dispositivo)         │    │
@@ -82,7 +82,7 @@ Tu dirección WAN: `2800:484:8f7e:3200:6038:e0ff:fe12:9d41/64`
 ```
 
 **Explicación:**
-- **Bits 0-47**: Tu ISP te asigna (2800:484:8f7e)
+- **Bits 0-47**: Tu ISP te asigna (2001:db8:1234)
 - **Bits 48-63**: Tú decides subredes (3200, 3201, 3202...)
 - **Bits 64-127**: Cada dispositivo genera su ID único
 
@@ -94,7 +94,7 @@ Tu dirección WAN: `2800:484:8f7e:3200:6038:e0ff:fe12:9d41/64`
 
 ```
 Tu router tiene:
-2800:484:8f7e:3200::371         ← IP única de WAN
+2001:db8:1234:3200::371         ← IP única de WAN
 
 Rango: 2000:: hasta 3fff::
 └─ Enrutables en Internet público
@@ -105,7 +105,7 @@ Rango: 2000:: hasta 3fff::
 
 ```
 Tu router tiene:
-fe80::6238:e0ff:fe12:9d41
+fe80::0211:22ff:fe33:4455
 
 ┌─────────────────────────────────────────┐
 │ Solo válida en el cable/WiFi conectado │
@@ -161,7 +161,7 @@ ff02::fb ← mDNS (Bonjour/Avahi)
 ```
 /64 significa: Primeros 64 bits son RED, últimos 64 son HOSTS
 
-2800:484:8f7e:3200 : 6038:e0ff:fe12:9d41
+2001:db8:1234:3200 : 0011:22ff:fe33:4455
 └─────64 bits──────┘ └──────64 bits──────┘
       RED                   HOSTS
    (fijo para            (18,446,744,073,709,551,616
@@ -202,15 +202,15 @@ Usas en LAN:  /60 = 16 subredes /64
 3. Router responde con Router Advertisement (RA)
    ┌─────────────────────────────────────────┐
    │ "Soy el router, usa este prefijo:"     │
-   │ Prefijo: 2800:484:8f7e:32d0::/64       │
-   │ Gateway: fe80::6238:e0ff:fe12:9d41     │
+   │ Prefijo: 2001:db8:1234:32d0::/64       │
+   │ Gateway: fe80::0211:22ff:fe33:4455     │
    │ DNS: 2001:4860:4860::8888              │
    └─────────────────────────────────────────┘
 
 4. Dispositivo construye su dirección
    Prefijo del router + ID de interfaz
-   2800:484:8f7e:32d0:: + <ID generado>
-   = 2800:484:8f7e:32d0:xxxx:xxxx:xxxx:xxxx
+   2001:db8:1234:32d0:: + <ID generado>
+   = 2001:db8:1234:32d0:xxxx:xxxx:xxxx:xxxx
 
 5. Prueba DAD (Duplicate Address Detection)
    └─ "¿Alguien más usa esta IP?"
@@ -226,17 +226,17 @@ Usas en LAN:  /60 = 16 subredes /64
 
 **Método EUI-64 (tradicional):**
 ```
-MAC address: 60:38:e0:12:9d:41
+MAC address: 00:11:22:33:44:55
 
 1. Insertar ff:fe en medio
-   60:38:e0:ff:fe:12:9d:41
+   00:11:22:ff:fe:33:44:55
 
 2. Invertir bit universal/local (7º bit del 1er byte)
-   60 en binario: 01100000
-   Invertir 7º:   01100010 = 62
+   00 en binario: 00000000
+   Invertir 7º:   00000010 = 02
 
 3. Resultado:
-   6238:e0ff:fe12:9d41
+   0211:22ff:fe33:4455
    └─ Tu interface ID en WAN
 ```
 
@@ -254,25 +254,25 @@ MAC address: 60:38:e0:12:9d:41
 ```
 INTERNET (IPv6 puro)
     │
-    │ Tu ISP delega: 2800:484:8f7e:3200::/56
+    │ Tu ISP delega: 2001:db8:1234:3200::/56
     │                (256 redes /64)
     ▼
 ┌───────────────────────────────────────────┐
 │ WAN INTERFACE (wan6)                      │
 │ • DHCPv6 Client                           │
-│ • 2800:484:8f7e:3200::371/128  (DHCPv6)  │
-│ • 2800:484:8f7e:3200:xxxx/64   (SLAAC)   │
+│ • 2001:db8:1234:3200::371/128  (DHCPv6)  │
+│ • 2001:db8:1234:3200:xxxx/64   (SLAAC)   │
 │ • Gateway: fe80::963c:96ff:fe45:63ac     │
 └───────────────────────────────────────────┘
     │
-    │ Usa subred: 2800:484:8f7e:32d0::/60
+    │ Usa subred: 2001:db8:1234:32d0::/60
     │             (una de las 256 disponibles)
     ▼
 ┌───────────────────────────────────────────┐
 │ LAN INTERFACE (br-lan)                    │
-│ • 2800:484:8f7e:32d0::1/60 (Estática)    │
+│ • 2001:db8:1234:32d0::1/60 (Estática)    │
 │ • fd89:e85:a6f0::1/60      (ULA)         │
-│ • Anuncia: 2800:484:8f7e:32d0::/64       │
+│ • Anuncia: 2001:db8:1234:32d0::/64       │
 │ • RA Server + DHCPv6 Server              │
 └───────────────────────────────────────────┘
     │
@@ -291,7 +291,7 @@ INTERNET (IPv6 puro)
 
 ### ¿Por qué tienes 2 redes? (Global + ULA)
 
-**Global (2800:484:8f7e:32d0::/60):**
+**Global (2001:db8:1234:32d0::/60):**
 - Para acceso a Internet
 - Puede cambiar si cambias de ISP
 - Pública y ruteable
@@ -311,7 +311,7 @@ INTERNET (IPv6 puro)
 ```
 Tu PC típicamente tiene:
 1. Link-Local (fe80::xxxx)     ← Comunicación local
-2. Global (2800:484:...)        ← Internet público
+2. Global (2001:db8:...)        ← Internet público
 3. ULA (fd89:...)               ← Red privada interna
 
 Esto es NORMAL y esperado en IPv6
@@ -320,7 +320,7 @@ Esto es NORMAL y esperado en IPv6
 ### ¿Cómo sabe mi PC cuál dirección usar?
 
 ```
-1. Para Internet: Usa Global (2800:...)
+1. Para Internet: Usa Global (2001:db8:...)
 2. Para LAN:      Prefiere ULA (fd89:...), pero usa Global si es necesario
 3. Para vecinos:  Usa Link-Local (fe80::)
 
@@ -347,14 +347,14 @@ Tu ISP no te da UNA IP, te da un RANGO completo:
 
 ┌──────────────────────────────────────────┐
 │ ISP dice: "Aquí tienes                   │
-│            2800:484:8f7e:3200::/56"      │
+│            2001:db8:1234:3200::/56"      │
 │                                          │
 │ Eso significa 256 redes /64 para ti:    │
-│   2800:484:8f7e:3200::/64  ← Subred 0   │
-│   2800:484:8f7e:3201::/64  ← Subred 1   │
-│   2800:484:8f7e:3202::/64  ← Subred 2   │
+│   2001:db8:1234:3200::/64  ← Subred 0   │
+│   2001:db8:1234:3201::/64  ← Subred 1   │
+│   2001:db8:1234:3202::/64  ← Subred 2   │
 │   ...                                    │
-│   2800:484:8f7e:32ff::/64  ← Subred 255 │
+│   2001:db8:1234:32ff::/64  ← Subred 255 │
 └──────────────────────────────────────────┘
 
 Tu router escoge una (32d0) para LAN
@@ -414,8 +414,8 @@ ifconfig | grep inet6
 
 ```
 Estado:     ✅ FUNCIONAL
-ISP Prefix: 2800:484:8f7e:3200::/56 (256 redes /64)
-LAN Prefix: 2800:484:8f7e:32d0::/60 (16 redes /64)
+ISP Prefix: 2001:db8:1234:3200::/56 (256 redes /64)
+LAN Prefix: 2001:db8:1234:32d0::/60 (16 redes /64)
 ULA:        fd89:e85:a6f0::/60
 Conectividad: ✅ Internet IPv6 funciona (ping exitoso)
 RA/SLAAC:   ✅ Dispositivos obtienen IPs automáticamente

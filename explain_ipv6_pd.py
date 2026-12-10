@@ -30,7 +30,7 @@ Es como si tu ISP te dijera:
    
 2. Router dice: "Necesito un prefijo para mi red local"
    
-3. ISP responde: "Aquí tienes 2800:484:8f7e:3200::/56"
+3. ISP responde: "Aquí tienes 2001:db8:1234:3200::/56"
    └─ Esto son 256 redes /64 completas
    └─ 18 quintillones de IPs por red
    └─ Total: 4.7 sextillones de IPs para ti
@@ -38,7 +38,7 @@ Es como si tu ISP te dijera:
 4. Tu router RECIBE y ALMACENA este prefijo delegado
    
 5. Router ELIGE una subred para LAN (ej: subred 'd0')
-   └─ 2800:484:8f7e:32d0::/64
+   └─ 2001:db8:1234:32d0::/64
    
 6. Router ANUNCIA esta subred a tus dispositivos vía RA
    
@@ -120,20 +120,20 @@ Es como si tu ISP te dijera:
 │ ¿CÓMO FUNCIONA LA DELEGACIÓN?                                  │
 └────────────────────────────────────────────────────────────────┘
 
-ISP tiene: 2800:484:8f7e::/40 (rango enorme)
+ISP tiene: 2001:db8:1234::/40 (rango enorme)
            │
-           ├─ Cliente 1: 2800:484:8f7e:3200::/56
+           ├─ Cliente 1: 2001:db8:1234:3200::/56
            │   └─ Tu router (256 subredes)
            │
-           ├─ Cliente 2: 2800:484:8f7e:3300::/56
+           ├─ Cliente 2: 2001:db8:1234:3300::/56
            │
-           └─ Cliente 3: 2800:484:8f7e:3400::/56
+           └─ Cliente 3: 2001:db8:1234:3400::/56
 
-Tu router toma: 2800:484:8f7e:3200::/56
+Tu router toma: 2001:db8:1234:3200::/56
                 │
-                ├─ Subred 0: 2800:484:8f7e:3200::/64 (WAN)
-                ├─ Subred d0: 2800:484:8f7e:32d0::/64 (LAN) ← USAS ESTA
-                ├─ Subred d1: 2800:484:8f7e:32d1::/64 (VLAN1)
+                ├─ Subred 0: 2001:db8:1234:3200::/64 (WAN)
+                ├─ Subred d0: 2001:db8:1234:32d0::/64 (LAN) ← USAS ESTA
+                ├─ Subred d1: 2001:db8:1234:32d1::/64 (VLAN1)
                 └─ Subredes d2-ff: Disponibles para futuro
 
 ┌────────────────────────────────────────────────────────────────┐
@@ -172,8 +172,8 @@ Tu router toma: 2800:484:8f7e:3200::/56
     print("=" * 70)
     print("""
 Tu router usa IPv6-PD correctamente:
-• Recibe: 2800:484:8f7e:3200::/56 del ISP
-• Asigna: 2800:484:8f7e:32d0::/64 a tu LAN
+• Recibe: 2001:db8:1234:3200::/56 del ISP
+• Asigna: 2001:db8:1234:32d0::/64 a tu LAN
 • Dispositivos obtienen IPs en ese rango automáticamente
 
 ¡Todo está funcionando como debe ser! 🎉

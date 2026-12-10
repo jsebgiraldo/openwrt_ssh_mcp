@@ -13,7 +13,7 @@ if (-not (Test-Path ".env")) {
     Write-Host "⚠️  Warning: .env file not found, using inline configuration" -ForegroundColor Yellow
 }
 
-Write-Host "📡 Router: 100.93.80.37:22" -ForegroundColor Green
+Write-Host "📡 Router: <tailscale-ip>:22" -ForegroundColor Green
 Write-Host "👤 User: root" -ForegroundColor Green
 Write-Host "🔐 Security: Validation + Audit Logging enabled" -ForegroundColor Green
 Write-Host ""
@@ -45,7 +45,7 @@ catch {
     Write-Host "💡 Troubleshooting:" -ForegroundColor Yellow
     Write-Host "   1. Verify dependencies: pip install -e ." -ForegroundColor Gray
     Write-Host "   2. Check .env configuration" -ForegroundColor Gray
-    Write-Host "   3. Test SSH: ssh root@100.93.80.37" -ForegroundColor Gray
+    Write-Host "   3. Test SSH: ssh root@<tailscale-ip>" -ForegroundColor Gray
     Write-Host "   4. Check logs: Get-Content openwrt_mcp.log -Tail 50" -ForegroundColor Gray
     exit 1
 }

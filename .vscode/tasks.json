@@ -92,7 +92,7 @@
       "type": "shell",
       "command": "ssh",
       "args": [
-        "root@100.93.80.37",
+        "root@<tailscale-ip>",
         "uname -a"
       ],
       "problemMatcher": []
