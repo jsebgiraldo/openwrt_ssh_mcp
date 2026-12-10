@@ -1,117 +1,163 @@
-# OpenWRT SSH MCP Server 🐳
+# OpenWrt SSH MCP Server
 
-![Status](https://img.shields.io/badge/Status-Production%20Ready-brightgreen)
-![Docker](https://img.shields.io/badge/Docker-271MB-blue)
-![Python](https://img.shields.io/badge/Python-3.11+-blue)
-![MCP](https://img.shields.io/badge/MCP-SDK%201.0-purple)
+An MCP (Model Context Protocol) server that lets an AI assistant inspect and manage an OpenWrt router over SSH, behind a command allowlist and an audit log.
 
-A containerized MCP (Model Context Protocol) server for managing OpenWRT routers via SSH. This server allows AI agents (like Claude) to execute commands and manage OpenWRT routers remotely and securely.
+## Overview
 
-🎉 **STATUS**: ✅ Fully functional and tested with physical router
+The server runs on a workstation, natively or in a Docker container, and talks to the MCP client over stdio. Each tool call is turned into one or more shell commands that run on the router over a persistent SSH session; the results come back as JSON.
 
-## ✨ Features
+It covers four areas:
 
-- 🐳 **Docker Ready** - Optimized image with multi-stage build (271MB)
-- 🔐 **Robust Security** - Command whitelist, read-only filesystem, audit logging
-- 🛠️ **23 OpenWRT Tools** - Complete router management (network, system, Thread, packages, firmware OTA)
-- 🚀 **Easy Integration** - Compatible with Claude Desktop and VS Code
-- 📊 **Monitoring** - Detailed logs of all operations
-- 🔄 **MCP Toolkit** - Fully compatible with Docker Desktop MCP
-- 📦 **Package Management** - Install/remove IPK packages with opkg
-- 🔗 **OpenThread OTBR** - Support for Thread Border Router
+- **System and network**: board and resource info through `ubus`, interface restart, Wi-Fi status, DHCP leases, firewall rules, read-only UCI configuration.
+- **OpenThread Border Router**: Thread state, active dataset and network details through `ot-ctl`; create a network; start the commissioner.
+- **Packages**: `opkg` update, install, remove, list and info.
+- **Firmware OTA**: upload an image, validate it with `sysupgrade -T`, then flash it with or without keeping the configuration.
+
+The point is to let an assistant handle routine router work (diagnostics, package installs, Thread bring-up, firmware updates) without giving it an unrestricted root shell. Free-form commands have to match an allowlist, and every command that runs on the router is written to an audit log.
+
+## Hardware & stack
+
+| Layer | Details |
+|-------|---------|
+| Target | OpenWrt device reachable over SSH (Dropbear), normally as `root`. Uses the standard `ubus`, `uci` and `opkg` tools. |
+| Optional on the router | `ot-br-posix` (provides `ot-ctl`) for the Thread tools. An SFTP server for firmware upload, for example `openssh-sftp-server`: the upload goes through SFTP, which Dropbear does not provide. |
+| Host | Python 3.10+ with `mcp`, `asyncssh`, `pydantic-settings` and `python-dotenv`. Or Docker: a multi-stage image based on `python:3.11-slim`. |
+| Clients | Any MCP client that launches stdio servers. The repo includes configs for Claude Desktop (`claude_desktop_config.json`) and VS Code (`.vscode/mcp.json`). |
 
 ## Architecture
 
+```mermaid
+flowchart LR
+    client["MCP client<br/>Claude Desktop, VS Code"]
+    subgraph host["Host: Python process or Docker container"]
+        server["server.py<br/>tool schemas + dispatch"]
+        tools["tools.py<br/>OpenWRTTools"]
+        sec["security.py<br/>blocklist + allowlist"]
+        ssh["ssh_client.py<br/>asyncssh session"]
+        audit[("audit log<br/>LOG_FILE")]
+    end
+    router["OpenWrt router<br/>ubus, uci, opkg, ot-ctl, sysupgrade"]
+
+    client -- "MCP over stdio" --> server
+    server --> tools
+    tools -- "free-form and single-command tools" --> sec
+    sec --> ssh
+    tools -- "multi-step tools" --> ssh
+    ssh -- "SSH / SFTP" --> router
+    ssh -.-> audit
 ```
-┌─────────────────────┐
-│ Claude / VS Code    │  ← Your AI agent
-└──────────┬──────────┘
-           │ MCP Protocol (stdio)
-           │
-┌──────────▼──────────┐
-│ Docker Container    │  ← MCP Server
-│  ┌──────────────┐   │
-│  │ MCP Server   │   │
-│  │ (Python)     │   │
-│  └──────┬───────┘   │
-└─────────┼───────────┘
-          │ SSH
-          │
-┌─────────▼───────────┐
-│ OpenWRT Router      │  ← Your physical router
-│ (192.168.1.1)       │
-└─────────────────────┘
-```
 
-## Features
+| Module | Role |
+|--------|------|
+| `server.py` | Declares the 23 tool schemas and routes each call to `OpenWRTTools`. Runs the MCP stdio loop. |
+| `tools.py` | Tool implementations. Parses `ubus` JSON, DHCP lease files and `opkg` output into structured results. |
+| `security.py` | `SecurityValidator` (regex blocklist, then anchored allowlist) and `AuditLogger`. |
+| `ssh_client.py` | One asyncssh connection with key, password or default-key auth, a per-command timeout, and reconnect on the next call. |
+| `config.py` | Settings loaded from environment variables or `.env`. |
 
-- 🔐 Secure SSH authentication (password or key-based)
-- 🛠️ OpenWRT-specific tools (ubus, uci)
-- ✅ Command validation with whitelist
-- 📝 Audit logging
-- 🐳 Docker support (optional)
-- 🔌 Integration with Claude Desktop and VS Code
+### Command validation
 
-## Requirements
+- The validator checks a blocklist first (`rm -rf`, `dd if=`, `mkfs`, `reboot`, `shutdown`, `passwd`, `wget ... | sh`, `curl ... | sh`, stopping Dropbear, and others). It then requires a match against an anchored allowlist: specific `ubus` calls, `uci show` and `uci get`, `/proc` reads, `ip addr` and `ip route`, `ping`, `traceroute` and `nslookup`, a fixed set of `ot-ctl` and `opkg` subcommands, and `sysupgrade` only against `/tmp/firmware.img`.
+- Validation applies to `openwrt_execute_command` and to the single-command tools built on it. The multi-step tools (system info, Thread network creation, commissioner and info, firmware OTA) send fixed command sequences straight to the SSH client.
+- Setting `ENABLE_COMMAND_VALIDATION=false` turns validation off. The server logs a warning when it does.
+- The audit log records every command run through the SSH client, with its status, duration and the first 200 characters of output.
 
-- Python 3.10+
-- OpenWRT router with SSH enabled
-- SSH access to router (root user recommended)
+### Firmware OTA flow
 
-## Installation
+1. `openwrt_firmware_upload` computes the local SHA-256, copies the image to `/tmp/firmware.img` over SFTP, and compares the result with `sha256sum` on the router.
+2. `openwrt_firmware_verify` runs `sysupgrade -T /tmp/firmware.img`.
+3. `openwrt_firmware_flash` runs `sysupgrade -T` again, then `sysupgrade -v` to keep settings or `sysupgrade -n` for a clean install. The SSH session drops when the router reboots; call `openwrt_test_connection` to tell when it is back.
 
-### 1. Clone or create the project
+## Getting started
+
+### Prerequisites
+
+- Python 3.10+ or Docker
+- OpenWrt router with SSH enabled and reachable from the host
+- An SSH key for the router (recommended)
+
+### Install
 
 ```bash
-cd "c:\Users\Luis Antonio\Documents\UNAL\MCPs-OpenWRT"
-```
-
-### 2. Create virtual environment and install dependencies
-
-```bash
-python -m venv venv
-.\venv\Scripts\activate  # Windows
+git clone https://github.com/jsebgiraldo/openwrt_ssh_mcp.git
+cd openwrt_ssh_mcp
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -e .
 ```
 
-### 3. Configure SSH credentials
+### Set up key-based SSH
 
 ```bash
-# Copy example file
-copy .env.example .env
-
-# Edit .env with your router credentials
+ssh-keygen -t ed25519 -f ~/.ssh/openwrt_router -C "openwrt-mcp"
+ssh root@192.168.1.1 "cat >> /etc/dropbear/authorized_keys" < ~/.ssh/openwrt_router.pub
 ```
 
-### 4. Generate and copy SSH key (recommended)
+### Configure
 
 ```bash
-# Generate dedicated key
-ssh-keygen -t ed25519 -f ~/.ssh/openwrt_router -C "MCP Server"
-
-# Copy to router
-ssh-copy-id -i ~/.ssh/openwrt_router.pub root@192.168.1.1
-
-# Update .env
-OPENWRT_KEY_FILE=C:\Users\YOUR_USER\.ssh\openwrt_router
+cp .env.example .env
 ```
 
-## 🔧 Configuration
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `OPENWRT_HOST` | `192.168.1.1` | Router address |
+| `OPENWRT_PORT` | `22` | SSH port |
+| `OPENWRT_USER` | `root` | SSH user |
+| `OPENWRT_KEY_FILE` | empty | Private key path. If neither a key file nor a password is set, asyncssh tries the default keys. |
+| `OPENWRT_PASSWORD` | empty | Password auth, used only when no key file is set |
+| `SSH_TIMEOUT` | `30` | Connect and per-command timeout, in seconds |
+| `SSH_KEEPALIVE_INTERVAL` | `15` | Keepalive interval, in seconds |
+| `ENABLE_COMMAND_VALIDATION` | `true` | Allowlist and blocklist checks |
+| `ENABLE_AUDIT_LOGGING` | `true` | Audit log on or off |
+| `LOG_FILE` | `openwrt_mcp.log` | Audit log path |
 
-### Claude Desktop (Docker)
+The server reads `.env` from the current working directory. If an MCP client starts it from another directory, pass the variables through the client's `env` block or through Docker's `--env-file` instead.
 
-Includes optimized configuration in `claude_desktop_config.json`:
+### Run
+
+```bash
+openwrt-mcp                        # console entry point
+python -m openwrt_ssh_mcp.server   # equivalent
+```
+
+The server speaks MCP over stdio, so in normal use the MCP client starts it.
+
+### Docker
+
+```bash
+docker build -t openwrt-ssh-mcp:latest .
+mkdir -p logs
+docker run -i --rm --network host \
+  --env-file .env \
+  --mount type=bind,src=$HOME/.ssh,dst=/root/.ssh,readonly \
+  --mount type=bind,src=$PWD/logs,dst=/app/logs \
+  --read-only --tmpfs /tmp:rw,noexec,nosuid,size=50m \
+  --cap-drop ALL --security-opt no-new-privileges:true \
+  openwrt-ssh-mcp:latest
+```
+
+- In the container, `OPENWRT_KEY_FILE` has to be the container path, for example `/root/.ssh/openwrt_router`.
+- The image writes the audit log to `/app/logs/openwrt_mcp.log`, so mount a `logs` directory.
+- `docker-compose.yml` builds the same image and applies the same runtime hardening.
+- On Windows, `docker-mcp.ps1` wraps `build`, `run`, `test`, `logs`, `stop`, `shell` and `clean`. Edit `$ProjectDir` at the top of the script first.
+
+### MCP client configuration
+
+Docker (Claude Desktop `mcpServers` format):
 
 ```json
 {
   "mcpServers": {
-    "openwrt-router-docker": {
+    "openwrt": {
       "command": "docker",
       "args": [
-        "run", "--rm", "-i",
-        "--network", "host",
-        "--env-file", "C:\\Users\\Luis Antonio\\Documents\\UNAL\\MCPs-OpenWRT\\.env",
-        "--mount", "type=bind,src=C:\\Users\\Luis Antonio\\.ssh,dst=/root/.ssh,readonly",
+        "run", "--rm", "-i", "--network", "host",
+        "--env-file", "/path/to/openwrt_ssh_mcp/.env",
+        "--mount", "type=bind,src=/path/to/.ssh,dst=/root/.ssh,readonly",
+        "--mount", "type=bind,src=/path/to/openwrt_ssh_mcp/logs,dst=/app/logs",
+        "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=50m",
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
         "openwrt-ssh-mcp:latest"
       ]
     }
@@ -119,200 +165,116 @@ Includes optimized configuration in `claude_desktop_config.json`:
 }
 ```
 
-### VS Code with GitHub Copilot
+Local Python, using the interpreter from the virtual environment:
 
-The project includes complete VS Code configuration:
-
-**Option 1: Direct Python (Recommended)**
-```powershell
-# Open workspace
-code mcp-openwrt.code-workspace
-
-# In Copilot Chat (Ctrl+Shift+I):
-"What OpenWRT tools do I have available?"
+```json
+{
+  "mcpServers": {
+    "openwrt": {
+      "command": "/path/to/openwrt_ssh_mcp/.venv/bin/python",
+      "args": ["-m", "openwrt_ssh_mcp.server"],
+      "env": {
+        "OPENWRT_HOST": "192.168.1.1",
+        "OPENWRT_USER": "root",
+        "OPENWRT_KEY_FILE": "/path/to/.ssh/openwrt_router"
+      }
+    }
+  }
+}
 ```
 
-**Option 2: With Tasks**
-```
-Terminal > Run Task > "Start MCP Server (Python)"
-```
+In VS Code, `.vscode/mcp.json` starts `python -m openwrt_ssh_mcp.server` from the workspace folder.
 
-**Option 3: Startup Script**
-```powershell
-.\start-mcp-vscode.ps1
-```
+## Usage
 
-### Script Helper
+| Group | Tool | What it does |
+|-------|------|--------------|
+| System & network | `openwrt_test_connection` | Runs an `echo` over SSH to check the session |
+| | `openwrt_execute_command` | Runs one command, which must pass validation |
+| | `openwrt_get_system_info` | `ubus call system board` and `system info`, uptime, load |
+| | `openwrt_restart_interface` | `ubus call network.interface.<name> restart` |
+| | `openwrt_get_wifi_status` | `ubus call network.wireless status` |
+| | `openwrt_list_dhcp_leases` | Parses `/tmp/dhcp.leases` (or `/var/dhcp.leases`) |
+| | `openwrt_get_firewall_rules` | `iptables -L -n -v` |
+| | `openwrt_read_config` | `uci show` for `network`, `wireless`, `dhcp`, `firewall` or `system` |
+| OpenThread | `openwrt_thread_get_state` | `ot-ctl state` |
+| | `openwrt_thread_create_network` | New dataset with a name, channel (11-26) and PAN ID (random if omitted), commit, `ifconfig up`, `thread start`; returns the network key and hex dataset |
+| | `openwrt_thread_get_dataset` | Active dataset, both readable and hex |
+| | `openwrt_thread_get_info` | State, channel, PAN ID, addresses, leader data, neighbor and child tables |
+| | `openwrt_thread_enable_commissioner` | Starts the commissioner and adds a wildcard joiner with a passphrase |
+| Packages | `openwrt_opkg_update` / `_install` / `_remove` / `_info` | `opkg update`, `install`, `remove` and `info`; package names are checked against `[a-zA-Z0-9._-]+` |
+| | `openwrt_opkg_list_installed` / `_list_available` | Parsed lists (available packages capped at 500) |
+| Firmware OTA | `openwrt_firmware_version` | `/etc/openwrt_version`, `/etc/openwrt_release`, board info |
+| | `openwrt_firmware_upload` | SFTP upload to `/tmp/firmware.img` with a SHA-256 check |
+| | `openwrt_firmware_verify` | `sysupgrade -T` |
+| | `openwrt_firmware_flash` | `sysupgrade -v` (keep settings, the default) or `-n` (clean install) |
 
-Use `docker-mcp.ps1` for all operations:
+Example requests to an assistant:
 
-```powershell
-.\docker-mcp.ps1 build   # Build image
-.\docker-mcp.ps1 run     # Run server
-.\docker-mcp.ps1 test    # Test connection
-.\docker-mcp.ps1 logs    # View logs
-.\docker-mcp.ps1 shell   # Open shell
-.\docker-mcp.ps1 clean   # Clean all
-```
+- "List the devices that have a DHCP lease."
+- "Update the package lists and install `luci-app-openthread`."
+- "Create a Thread network called MyHome on channel 15 and give me the dataset."
+- "Upload `./openwrt-sysupgrade.bin`, verify it, and flash it keeping settings."
 
-## 🛠️ Available Tools
+### Testing
 
-### System & Network (8 tools)
-- `openwrt_test_connection` - Test SSH connection
-- `openwrt_execute_command` - Execute raw command (validated)
-- `openwrt_get_system_info` - System info (uptime, memory, CPU)
-- `openwrt_restart_interface` - Restart network interface
-- `openwrt_get_wifi_status` - WiFi status and clients
-- `openwrt_list_dhcp_leases` - List DHCP clients
-- `openwrt_get_firewall_rules` - View firewall rules
-- `openwrt_read_config` - Read UCI config file
-
-### OpenThread Border Router (5 tools)
-- `openwrt_thread_get_state` - Current Thread state
-- `openwrt_thread_create_network` - Create new Thread network
-- `openwrt_thread_get_dataset` - Get network credentials
-- `openwrt_thread_get_info` - Complete Thread network info
-- `openwrt_thread_enable_commissioner` - Allow new devices
-
-### Package Management (6 tools)
-- `openwrt_opkg_update` - Update package lists
-- `openwrt_opkg_install` - Install IPK packages
-- `openwrt_opkg_remove` - Remove packages
-- `openwrt_opkg_list_installed` - List installed packages
-- `openwrt_opkg_info` - Detailed package info
-- `openwrt_opkg_list_available` - List available packages
-
-### Firmware OTA (4 tools)
-- `openwrt_firmware_version` - Current firmware version, board model, release info
-- `openwrt_firmware_upload` - SCP a local `.img`/`.bin` to `/tmp/firmware.img` with SHA256 check
-- `openwrt_firmware_verify` - `sysupgrade -T` to validate without flashing
-- `openwrt_firmware_flash` - Flash via `sysupgrade` with optional `keep_settings` (clean install when false)
-
-## 💬 Usage Examples
-
-Once configured, you can ask Claude:
-
-### System & Network
-- "Show me the WiFi status on my router"
-- "List connected devices"
-- "Restart the wan interface"
-- "What's the router's memory usage?"
-
-### Package Management
-- "Update the package repositories"
-- "Install the luci-app-openthread package"
-- "Show me installed packages"
-- "Give me information about the ot-br-posix package"
-
-### OpenThread
-- "Create a Thread network called 'MyHome' on channel 15"
-- "Show me the Thread network status"
-- "Enable the commissioner to add new devices"
-- "Give me the Thread network credentials"
-
-## Security
-
-⚠️ **IMPORTANT**: This server has root access to your router. Make sure to:
-
-- Use SSH key authentication (not password)
-- Keep `.env` out of version control
-- Review commands before production execution
-- Enable audit logging
-- Limit SSH access from router to your PC
-
-## 📚 Documentation
-
-### 🚀 Quick Start
-- **[QUICKSTART_DOCKER.md](QUICKSTART_DOCKER.md)** - Quick start with Docker
-- **[TEST_OPKG.md](TEST_OPKG.md)** - Test IPK package management
-
-### 📖 Detailed Guides
-- **[DOCKER_GUIDE.md](DOCKER_GUIDE.md)** - Complete Docker guide
-
-## 🧪 Testing
-
-```powershell
-# Test with helper script
-.\docker-mcp.ps1 test
-
-# Test with MCP Inspector
-npm install -g @modelcontextprotocol/inspector
-npx @modelcontextprotocol/inspector docker run -i --rm openwrt-ssh-mcp:latest
-
-# View logs
-.\docker-mcp.ps1 logs
-```
-
-## 🔐 Implemented Security
-
-- ✅ **Read-only filesystem** - Immutable container
-- ✅ **No capabilities** - No special permissions
-- ✅ **SSH keys read-only** - Protected keys
-- ✅ **Command whitelist** - Only safe commands
-- ✅ **Audit logging** - Complete logging
-- ✅ **Volatile tmpfs** - /tmp cleaned on restart
-- ✅ **No privilege escalation** - No sudo
-
-## 🎯 Use Cases
-
-### Advanced Workflows
-
-- 🔄 **Automated backup** of UCI configurations
-- 📊 **Network monitoring** - Connected devices, resource usage
-- 🔧 **AI-guided troubleshooting**
-- 📝 **Automatic documentation** of changes
-- 🚨 **Network anomaly alerts**
-- 📦 **Package management** - Install/update software
-- 🔗 **Thread configuration** - Create and manage Thread/Matter networks
-- 🛡️ **Security auditing** - Review firewall rules
-
-## 🐳 Docker Hub (Optional)
-
-```powershell
-# Publish your image
-docker login
-docker tag openwrt-ssh-mcp:latest yourusername/openwrt-ssh-mcp:latest
-docker push yourusername/openwrt-ssh-mcp:latest
-```
-
-## 🛠️ Development
-
-```powershell
-# Install development dependencies
+```bash
 pip install -e ".[dev]"
-
-# Run tests
-pytest
-
-# Format code
-black .
-ruff check --fix .
-
-# Rebuild after changes
-.\docker-mcp.ps1 build
+pytest                             # command-validator unit tests
+npx @modelcontextprotocol/inspector python -m openwrt_ssh_mcp.server
 ```
 
-## 🤝 Contributing
+`test_connection.py` and `test_mcp_tools.py` are manual checks against a live router.
 
-Contributions are welcome! Please:
+### Security notes
 
-1. Fork the project
-2. Create a branch for your feature
-3. Commit your changes
-4. Push to the branch
-5. Open a Pull Request
+- The server holds a root SSH session to the router. Prefer key authentication, and keep `.env` (git-ignored) and private keys out of the repository.
+- Host key verification is off (`known_hosts=None` in `ssh_client.py`). Use the server on a trusted network.
+- The commissioner passphrase defaults to `THREAD123`. Pass your own.
 
-## 📖 Resources
+## Project status
 
-- [MCP Documentation](https://modelcontextprotocol.io/)
-- [Docker MCP Blog](https://www.docker.com/blog/dynamic-mcps-with-docker/)
-- [OpenWRT Documentation](https://openwrt.org/docs/start)
-- [MCP Servers Repository](https://github.com/modelcontextprotocol/servers)
+Version 1.2.0 (`pyproject.toml`, `CHANGELOG.md`). Last change: May 2026.
 
-## 📄 License
+Implemented:
 
-MIT
+- 23 tools: 19 in 1.0.0, plus the four firmware OTA tools in 1.2.0.
+- Key, password and default-key authentication; allowlist validation; audit logging; hardened Docker runtime.
+- 1.1.0 added standalone IPv6 diagnostic scripts (`check_ipv6.py`, `explain_ipv6_pd.py`, `optimize_ipv6.py`). They are not MCP tools.
 
----
+Tested:
 
-**Made with ❤️ for the OpenWRT and MCP community**
+- Test notes in the repo record sessions against a Linksys WRT1900ACS on OpenWrt 24.10.4 (SSH connection, system info, interfaces, UCI reads, package listing; `SETUP_COMPLETADO.md`) and against a bcm2711 (ARMv8) board on OpenWrt 23.05.5 (`PRODUCTION_READY.md`).
+- The automated tests cover only the command validator (`tests/test_security.py`). There is no CI.
+
+Open items:
+
+- There is no recorded test of the Thread tools on a running border router, or of the firmware OTA tools on hardware.
+- `openwrt_get_firewall_rules` reads `iptables`. OpenWrt 22.03 and later default to nftables (firewall4), where that command may be missing.
+- Each server instance manages one router.
+- `docker-mcp.ps1` and `start-mcp-vscode.ps1` hard-code machine-specific paths and addresses.
+- Planned in `CHANGELOG.md`: multi-router support, configuration backup and restore, metrics and alerting, a web UI, integration tests, and CI.
+
+## Repository layout
+
+```
+openwrt_ssh_mcp/        Python package
+  server.py             MCP server: tool schemas and dispatch (stdio)
+  tools.py              Tool implementations
+  security.py           Command allowlist/blocklist, audit logger
+  ssh_client.py         asyncssh connection and command execution
+  config.py             Settings from environment / .env
+tests/                  pytest tests for the command validator
+Dockerfile              Multi-stage image (python:3.11-slim)
+docker-compose.yml      Same image with read-only FS, dropped capabilities, tmpfs
+docker-mcp.ps1          PowerShell helper for the Docker workflow
+.vscode/                VS Code MCP server config and tasks
+check_ipv6.py, explain_ipv6_pd.py, optimize_ipv6.py   IPv6 diagnostic scripts
+test_connection.py, test_mcp_tools.py                  Manual checks against a router
+CHANGELOG.md            Release history
+DOCKER_GUIDE.md, QUICKSTART_DOCKER.md, TEST_OPKG.md    Additional guides
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
